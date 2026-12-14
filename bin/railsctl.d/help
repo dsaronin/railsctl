@@ -24,15 +24,15 @@ echo
 
 railsctl_status "<service> Deployment Commands:"
 cat <<'EOF'
-  init      Provision a new <service>  [--dry-run]
+  init      Provision a new Rails or Sinatra <service> [--dry-run]
   deploy    Safely deploy new version of a <service> [--dry-run] [--redeploy] [--no-backup]
   start     Start the <service> and verify
   stop      Cleanly stop the <service>
   suspend   Enable Nginx 503 maintenance mode and stop <service>
-  resume    Start <service>, verify 
-  backup    Backup SQLite; prune older snapshots
-  test      Run the isolated test suite against a temporary snapshot database
-  status    Display <service> state and stats
+  resume    Start <service>, verify
+  backup    Backup SQLite (when HAS_DATABASE=true); prune older snapshots
+  test      Run the service test suite (with isolated DB snapshot when HAS_DATABASE=true)
+  status    Display <service> type, state, and stats
   version   Display railsctl version, <service> version, and Git SHA
   config    Display configuration parameters for <service> or global railsctl
   help      This message

@@ -134,6 +134,7 @@ print_service_status() {
     git_commit="$(sudo -u "${SERVICE_USER}" git -C "${APP_DIR}" log -1 --format='%h (%cs) %s' 2>/dev/null || printf 'N/A')"
 
     railsctl_status "Service Status: ${SERVICE_DISPLAY_NAME} (${UNIT_NAME})"
+    railsctl_info "$(printf '  %-18s : %s (db=%s, migrations=%s, assets=%s)' "Service Type" "${SERVICE_TYPE}" "${HAS_DATABASE}" "${HAS_MIGRATIONS}" "${HAS_ASSETS}")"
     railsctl_info "$(printf '  %-18s : %s' "Overall State" "${overall_state}")"
     railsctl_info "$(printf '  %-18s : %s (%s)' "Systemd Unit" "${active_state}" "${sub_state}")"
     railsctl_info "$(printf '  %-18s : %s' "Maintenance Mode" "${maint_label}")"
@@ -149,7 +150,7 @@ print_service_status() {
     railsctl_info "$(printf '  %-18s : %s' "Git Branch" "${git_branch}")"
     railsctl_info "$(printf '  %-18s : %s' "Git Commit" "${git_commit}")"
 
-    railsctl_log "STATUS" "state=${overall_state} unit=${active_state}/${sub_state} pid=${pid_display} http=${http_code} app=${app_version}"
+    railsctl_log "STATUS" "type=${SERVICE_TYPE} state=${overall_state} unit=${active_state}/${sub_state} pid=${pid_display} http=${http_code} app=${app_version}"
   )
 }
 

@@ -11,20 +11,25 @@ railsctl help
 
 ### Configured Services
 
-Services are registered under `services/<service>/service.conf` (for example, `gallery`).
+Services are registered under `.config/<service>.conf` (for example, `gallery`), with operational logs stored under `services/<service>/`. Each service explicitly declares its framework type and capability flags:
+
+* `SERVICE_TYPE` (`rails` | `sinatra`) — selects framework runtime conventions (`RAILS_ENV` vs. `RACK_ENV`/`APP_ENV`, and `rails` vs. `rake` task invocation).
+* `HAS_DATABASE` (`true` | `false`) — enables SQLite `.backup` snapshots and isolated test database copies.
+* `HAS_MIGRATIONS` (`true` | `false`) — enables `db:migrate` during `deploy` and `test`.
+* `HAS_ASSETS` (`true` | `false`) — enables `assets:precompile` during `deploy`.
 
 ### Lifecycle & Deployment Commands
 
 | Command | Description |
 | :--- | :--- |
-| `deploy` | Suspend service, create a quiescent SQLite backup, pull fast-forward (`--ff-only`), install gems, run migrations, precompile assets, resume service, and report status. |
+| `deploy` | Suspend service, create a quiescent SQLite backup (when `HAS_DATABASE=true`), pull fast-forward (`--ff-only`), install gems, run migrations (when `HAS_MIGRATIONS=true`), precompile assets (when `HAS_ASSETS=true`), resume service, and report status. |
 | `start` | Start the systemd unit and verify the HTTP health check. |
 | `stop` | Cleanly stop the systemd unit. |
 | `suspend` | Enable Nginx `503` maintenance mode and stop Puma. |
 | `resume` | Start Puma, verify the HTTP health check, and clear maintenance mode. |
-| `backup` | Create a WAL-safe online SQLite backup and prune older snapshots beyond retention limits. |
-| `test` | Run the isolated test suite against a temporary snapshot database. |
-| `status` | Display systemd state, PID, memory, uptime, HTTP health, Git commit, and app version. |
+| `backup` | Create a WAL-safe online SQLite backup (when `HAS_DATABASE=true`) and prune older snapshots beyond retention limits. |
+| `test` | Run the service test suite (against an isolated temporary SQLite snapshot when `HAS_DATABASE=true`, or directly when `HAS_DATABASE=false`). |
+| `status` | Display service type/capabilities, systemd state, PID, memory, uptime, HTTP health, Git commit, and app version. |
 | `version` | Display `railsctl` version, service app version constant, and Git SHA. |
 | `config` | Display resolved configuration parameters for `<service>` or global `railsctl` settings. |
 | `help` | Display usage syntax, configured services, and available commands. |
@@ -151,7 +156,7 @@ All `railsctl` executables, configurations, and operational logs reside strictly
 
 ## Service Provisioning (`railsctl init`)
 
-`railsctl init <service>` performs one-time, full-stack provisioning of a new Ruby on Rails service on the host using interactive prompts with sensible defaults. Provisioning stops once the service skeleton is in place and verified, leaving first-time dependency installation, database migration, asset precompilation, and startup to `railsctl <service> deploy`.
+`railsctl init <service>` performs one-time, full-stack provisioning of a new Ruby on Rails or Sinatra service on the host using interactive prompts with sensible defaults. Provisioning stops once the service skeleton is in place and verified, leaving first-time dependency installation, configured build steps, and startup to `railsctl <service> deploy`.
 
 ```bash
 railsctl init <service> [--dry-run]
@@ -159,29 +164,35 @@ railsctl init <service> [--dry-run]
 
 ### Architectural Guarantees
 
-* **Dedicated Templates (`templates/`):** Configuration files (`service.conf.tmpl`, `service.env.tmpl`, `systemd.service.tmpl`, `nginx.conf.tmpl`) use `@@TOKEN@@` placeholders so Nginx variables (`$uri`, `$http_host`, `$scheme`) are never altered during rendering. * **Built-In Pre-Flight Dry-Run Gate:** Every invocation executes a read-only dry-run pass first—validating inputs, checking system/port collisions, testing Git remote reachability, and verifying template rendering—before requesting `y/N` confirmation. Passing `--dry-run` runs this identical pass, prints the planned actions, and exits `0` without modifying the system. * **Per-Phase Validation:** Every mutating phase (Phases 2–5) ends with a dedicated verification step (skipped under `--dry-run`). Any validation failure halts execution and triggers rollback. * **Clean Reverse-Order Rollback:** `init` tracks only artifacts created during the current invocation (`CREATED_GROUP`, `CREATED_USER`, `ADDED_GROUP_MEMBERS`, `CREATED_HOME`, `CREATED_CONF`, `CREATED_LOG_DIR`, `CREATED_SYSTEMD`, `CREATED_NGINX_AVAIL`, `CREATED_NGINX_ENABLED`). On catastrophic error or failed validation, rollback executes in strict reverse order (Nginx -> Systemd -> `railsctl` config/logs -> `/home/<service>` -> group memberships -> newly created user/group) without touching pre-existing shared resources.  ---  ### Provisioning Phases  #### Phase 1 — Validation, Interactive Prompting & Dry-Run Gate  * **Scope:** * Validate `<service>` naming syntax (`^[a-z][a-z0-9_-]*$`).
-  * Prompt interactively with defaults for Display Name, Git Repository URL (required), Git Branch (`main`), System User (`<service>`), System Group (`<service>`), Puma Port, Nginx Port, Ruby Wrapper Directory (`/usr/local/rvm/wrappers/ruby-3.3.11`), Version Constant, and Version File.
-  * Run pre-flight collision checks against `.config/<service>.conf`, `/home/<service>`, `/etc/systemd/system/<service>.service`, `/etc/nginx/sites-available/<service>.conf`, active sockets (`ss`), existing Nginx site ports, Ruby wrapper availability, and Git remote reachability (`git ls-remote`).
-  * Display the resolved summary and require `y/N` confirmation (or exit `0` if `--dry-run` is active).
-* **Validation:** Confirms all four templates exist and render into temporary buffers with zero unresolved `@@TOKEN@@` markers.
+* **Dedicated Templates (`templates/`):** Configuration files (`service.conf.tmpl`, `service.env.tmpl`, `systemd.service.tmpl`, `nginx.conf.tmpl`) use `@@TOKEN@@` placeholders so Nginx variables (`$uri`, `$http_host`, `$scheme`) are never altered during rendering. * **Built-In Pre-Flight Dry-Run Gate:** Every invocation executes a read-only dry-run pass first—validating inputs, checking system/port collisions, testing Git remote reachability, and verifying template rendering—before requesting `y/N` confirmation. Passing `--dry-run` runs this identical pass, prints the planned actions, and exits `0` without modifying the system. * **Per-Phase Validation:** Every mutating phase (Phases 2–5) ends with a dedicated verification step (skipped under `--dry-run`). Any validation failure halts execution and triggers rollback. * **Clean Reverse-Order Rollback:** `init` tracks only artifacts created during the current invocation (`CREATED_GROUP`, `CREATED_USER`, `ADDED_GROUP_MEMBERS`, `CREATED_HOME`, `CREATED_CONF`, `CREATED_LOG_DIR`, `CREATED_SYSTEMD`, `CREATED_NGINX_AVAIL`, `CREATED_NGINX_ENABLED`). On catastrophic error or failed validation, rollback executes in strict reverse order (Nginx -> Systemd -> `railsctl` config/logs -> `/home/<service>` -> group memberships -> newly created user/group) without touching pre-existing shared resources.  ---  
+
+### Provisioning Phases  
+#### Phase 1 — Validation, Interactive Prompting & Dry-Run Gate
+
+- **Scope:**
+  - Validate `<service>` naming syntax (`^[a-z][a-z0-9_-]*$`).
+  - Prompt interactively with defaults for Display Name, Service Type (`rails` | `sinatra`), Capability Flags (`HAS_DATABASE`, `HAS_MIGRATIONS`, `HAS_ASSETS`), Git Repository URL (required), Git Branch (`main`), System User (`<service>`), System Group (`<service>`), Puma Port, Nginx Port, Ruby Wrapper Directory (`/usr/local/rvm/wrappers/ruby-3.3.11`), Version Constant, and Version File.
+  - Run pre-flight collision checks against `.config/<service>.conf`, `/home/<service>`, `/etc/systemd/system/<service>.service`, `/etc/nginx/sites-available/<service>.conf`, active sockets (`ss`), existing Nginx site ports, Ruby wrapper availability, and Git remote reachability (`git ls-remote`).
+  - Display the resolved summary and require `y/N` confirmation (or exit `0` if `--dry-run` is active).
+- **Validation:** Confirms all four templates exist and render into temporary buffers with zero unresolved `@@TOKEN@@` markers.
 
 #### Phase 2 — OS User, Group & Directory Skeleton
 
-* **Scope:**
-  * Create the system group if absent and create the system user (`--system --home-dir /home/<service> --shell /usr/sbin/nologin`).
-  * Add `www-data` and the invoking operator to `<service_group>`; add `<service_user>` to the `rvm` group.
-  * Provision `/home/<service>` (`0750`), `app` (`0755`), `data` (`0750`), `config` (`0700`), and `backups` (`0750`) with strict ownership.
-* **Validation:** Verifies user (`id`), group (`getent group`), group memberships, and exact directory ownership/octal modes (`stat`).
-* **Rollback:** Removes `/home/<service>`, strips group memberships added during the run, deletes `<service_user>`, and deletes `<service_group>` if newly created.
+- **Scope:**
+  - Create the system group if absent and create the system user (`--system --home-dir /home/<service> --shell /usr/sbin/nologin`).
+  - Add `www-data` and the invoking operator to `<service_group>`; add `<service_user>` to the `rvm` group.
+  - Provision `/home/<service>` (`0750`), `app` (`0755`), and `config` (`0700`), plus `data` (`0750`) and `backups` (`0750`) when `HAS_DATABASE=true`, with strict ownership.
+- **Validation:** Verifies user (`id`), group (`getent group`), group memberships, and exact directory ownership/octal modes (`stat`).
+- **Rollback:** Removes `/home/<service>`, strips group memberships added during the run, deletes `<service_user>`, and deletes `<service_group>` if newly created.
 
 #### Phase 3 — Repository Clone, Maintenance Flag & Environment File
 
-* **Scope:**
-  * Clone the Git repository into `/home/<service>/app` as `<service_user>` on the configured branch.
-  * Create `app/tmp/pids` (`0775`) and `app/tmp/maintenance.flag` so Nginx serves `HTTP 503` until the first `deploy` completes.
-  * Generate a 128-character hex `SECRET_KEY_BASE` via Ruby `SecureRandom` and render `/home/<service>/config/<service>.env` (`0600`) from `service.env.tmpl`.
-* **Validation:** Verifies a valid Git worktree on the target branch, presence of `maintenance.flag`, `<service>.env` mode `0600` readable by `<service_user>`, and a non-empty `SECRET_KEY_BASE`.
-* **Rollback:** Reverted cleanly via Phase 2 `/home/<service>` removal.
+- **Scope:**
+  - Clone the Git repository into `/home/<service>/app` as `<service_user>` on the configured branch.
+  - Create `app/tmp/pids` (`0775`) and `app/tmp/maintenance.flag` so Nginx serves `HTTP 503` until the first `deploy` completes.
+  - Generate a 128-character hex `SECRET_KEY_BASE` via Ruby `SecureRandom` and render `/home/<service>/config/<service>.env` (`0600`) from `service.env.tmpl` with framework-specific runtime variables and optional `DATABASE_PATH`.
+- **Validation:** Verifies a valid Git worktree on the target branch, presence of `maintenance.flag`, `<service>.env` mode `0600` readable by `<service_user>`, `SECRET_KEY_BASE`, and `DATABASE_PATH` (when `HAS_DATABASE=true`).
+- **Rollback:** Reverted cleanly via Phase 2 `/home/<service>` removal.
 
 #### Phase 4 — `railsctl` Configuration Registration & Audit Logging
 
