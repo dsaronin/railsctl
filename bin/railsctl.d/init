@@ -18,6 +18,10 @@ init_reset_variables() {
 
   INIT_SERVICE_NAME=""
   INIT_DISPLAY_NAME=""
+  INIT_SERVICE_TYPE="rails"
+  INIT_HAS_DATABASE=""
+  INIT_HAS_MIGRATIONS=""
+  INIT_HAS_ASSETS=""
   INIT_GIT_URL=""
   INIT_GIT_BRANCH="main"
   INIT_SERVICE_USER=""
@@ -215,6 +219,38 @@ init_prompt_parameters() {
   railsctl_status "Phase 1: Collecting provisioning parameters for '${INIT_SERVICE_NAME}'..."
 
   init_prompt_value INIT_DISPLAY_NAME     "Display Name"      "${default_display}" true
+
+  while true; do
+    init_prompt_value INIT_SERVICE_TYPE "Service Type (rails|sinatra)" "rails" true
+    INIT_SERVICE_TYPE="${INIT_SERVICE_TYPE,,}"
+    case "${INIT_SERVICE_TYPE}" in
+      rails|sinatra) break ;;
+      *) railsctl_warn "  Invalid Service Type '${INIT_SERVICE_TYPE}'. Enter 'rails' or 'sinatra'." ;;
+    esac
+  done
+
+  local default_cap="true"
+  if [[ "${INIT_SERVICE_TYPE}" == "sinatra" ]]; then
+    default_cap="false"
+  fi
+
+  local cap_var cap_label
+  for cap_var in INIT_HAS_DATABASE INIT_HAS_MIGRATIONS INIT_HAS_ASSETS; do
+    case "${cap_var}" in
+      INIT_HAS_DATABASE)   cap_label="Has Database (true|false)" ;;
+      INIT_HAS_MIGRATIONS) cap_label="Has Migrations (true|false)" ;;
+      INIT_HAS_ASSETS)     cap_label="Has Assets (true|false)" ;;
+    esac
+    while true; do
+      init_prompt_value "${cap_var}" "${cap_label}" "${default_cap}" true
+      printf -v "${cap_var}" '%s' "${!cap_var,,}"
+      case "${!cap_var}" in
+        true|false) break ;;
+        *) railsctl_warn "  Invalid boolean '${!cap_var}'. Enter 'true' or 'false'." ;;
+      esac
+    done
+  done
+
   init_prompt_value INIT_GIT_URL          "Git Repo URL"      ""                   true
   init_prompt_value INIT_GIT_BRANCH       "Git Branch"        "main"               true
   init_prompt_value INIT_SERVICE_USER     "System User"       "${INIT_SERVICE_NAME}" true
@@ -306,9 +342,28 @@ init_render_template() {
   local dest_path="$2"
   local secret_val="${INIT_SECRET_KEY_BASE:-DRY_RUN_PLACEHOLDER}"
 
+  local runtime_env=""
+  if [[ "${INIT_SERVICE_TYPE}" == "rails" ]]; then
+    runtime_env=$'RAILS_ENV=production\nRAILS_LOG_TO_STDOUT=true\nRAILS_SERVE_STATIC_FILES=false'
+  else
+    runtime_env=$'RACK_ENV=production\nAPP_ENV=production'
+  fi
+
+  local optional_db=""
+  if [[ "${INIT_HAS_DATABASE}" == "true" ]]; then
+    optional_db=$"DATABASE_PATH=${INIT_SERVICE_HOME}/data/production.sqlite3\n"
+  fi
+
+  local runtime_env_esc="${runtime_env//$'\n'/\\$'\n'}"
+  local optional_db_esc="${optional_db//$'\n'/\\$'\n'}"
+
   sed \
     -e "s|@@SERVICE_NAME@@|${INIT_SERVICE_NAME}|g" \
     -e "s|@@SERVICE_DISPLAY_NAME@@|${INIT_DISPLAY_NAME}|g" \
+    -e "s|@@SERVICE_TYPE@@|${INIT_SERVICE_TYPE}|g" \
+    -e "s|@@HAS_DATABASE@@|${INIT_HAS_DATABASE}|g" \
+    -e "s|@@HAS_MIGRATIONS@@|${INIT_HAS_MIGRATIONS}|g" \
+    -e "s|@@HAS_ASSETS@@|${INIT_HAS_ASSETS}|g" \
     -e "s|@@SERVICE_USER@@|${INIT_SERVICE_USER}|g" \
     -e "s|@@SERVICE_GROUP@@|${INIT_SERVICE_GROUP}|g" \
     -e "s|@@UNIT_NAME@@|${INIT_UNIT_NAME}|g" \
@@ -321,6 +376,8 @@ init_render_template() {
     -e "s|@@NGINX_PORT@@|${INIT_NGINX_PORT}|g" \
     -e "s|@@NGINX_ID@@|${INIT_NGINX_ID}|g" \
     -e "s|@@HOSTNAME@@|${INIT_HOSTNAME}|g" \
+    -e "s|@@RUNTIME_ENV_BLOCK@@|${runtime_env_esc}|g" \
+    -e "s|@@OPTIONAL_DB_LINE@@|${optional_db_esc}|g" \
     -e "s|@@SECRET_KEY_BASE@@|${secret_val}|g" \
     "${tmpl_path}" > "${dest_path}"
 }
@@ -356,6 +413,7 @@ init_validate_phase_1() {
 init_print_summary() {
   railsctl_status "Dry-Run Pre-Flight Summary for '${INIT_SERVICE_NAME}':"
   railsctl_info "  Display Name     : ${INIT_DISPLAY_NAME}"
+  railsctl_info "  Service Type     : ${INIT_SERVICE_TYPE} (db=${INIT_HAS_DATABASE}, migrations=${INIT_HAS_MIGRATIONS}, assets=${INIT_HAS_ASSETS})"
   railsctl_info "  Git Repository   : ${INIT_GIT_URL} (branch: ${INIT_GIT_BRANCH})"
   railsctl_info "  System User/Group: ${INIT_SERVICE_USER}:${INIT_SERVICE_GROUP}"
   railsctl_info "  Service Home     : ${INIT_SERVICE_HOME}"
@@ -457,9 +515,11 @@ init_provision_user_and_dirs() {
   CREATED_HOME=true
 
   sudo install -d -o "${INIT_SERVICE_USER}" -g "${INIT_SERVICE_GROUP}" -m 0755 "${INIT_SERVICE_HOME}/app"
-  sudo install -d -o "${INIT_SERVICE_USER}" -g "${INIT_SERVICE_GROUP}" -m 0750 "${INIT_SERVICE_HOME}/data"
   sudo install -d -o "${INIT_SERVICE_USER}" -g "${INIT_SERVICE_GROUP}" -m 0700 "${INIT_SERVICE_HOME}/config"
-  sudo install -d -o "${INIT_SERVICE_USER}" -g "${INIT_SERVICE_GROUP}" -m 0750 "${INIT_SERVICE_HOME}/backups"
+  if [[ "${INIT_HAS_DATABASE}" == "true" ]]; then
+    sudo install -d -o "${INIT_SERVICE_USER}" -g "${INIT_SERVICE_GROUP}" -m 0750 "${INIT_SERVICE_HOME}/data"
+    sudo install -d -o "${INIT_SERVICE_USER}" -g "${INIT_SERVICE_GROUP}" -m 0750 "${INIT_SERVICE_HOME}/backups"
+  fi
 
   railsctl_info "  Created directory skeleton under ${INIT_SERVICE_HOME}."
 }
@@ -492,9 +552,11 @@ init_validate_phase_2() {
 
   init_verify_dir_spec "${INIT_SERVICE_HOME}"         "${INIT_SERVICE_USER}" "${INIT_SERVICE_GROUP}" "750"
   init_verify_dir_spec "${INIT_SERVICE_HOME}/app"     "${INIT_SERVICE_USER}" "${INIT_SERVICE_GROUP}" "755"
-  init_verify_dir_spec "${INIT_SERVICE_HOME}/data"    "${INIT_SERVICE_USER}" "${INIT_SERVICE_GROUP}" "750"
   init_verify_dir_spec "${INIT_SERVICE_HOME}/config"  "${INIT_SERVICE_USER}" "${INIT_SERVICE_GROUP}" "700"
-  init_verify_dir_spec "${INIT_SERVICE_HOME}/backups" "${INIT_SERVICE_USER}" "${INIT_SERVICE_GROUP}" "750"
+  if [[ "${INIT_HAS_DATABASE}" == "true" ]]; then
+    init_verify_dir_spec "${INIT_SERVICE_HOME}/data"    "${INIT_SERVICE_USER}" "${INIT_SERVICE_GROUP}" "750"
+    init_verify_dir_spec "${INIT_SERVICE_HOME}/backups" "${INIT_SERVICE_USER}" "${INIT_SERVICE_GROUP}" "750"
+  fi
 
   railsctl_info "  Phase 2 validation passed: user, group, memberships, and directory modes verified."
 }
@@ -576,6 +638,12 @@ init_validate_phase_3() {
     railsctl_die "Validation failed: invalid or missing SECRET_KEY_BASE in ${env_dest}."
   fi
 
+  if [[ "${INIT_HAS_DATABASE}" == "true" ]]; then
+    if ! sudo grep -Eq "^DATABASE_PATH=${INIT_SERVICE_HOME}/data/production\.sqlite3$" "${env_dest}"; then
+      railsctl_die "Validation failed: missing DATABASE_PATH in ${env_dest}."
+    fi
+  fi
+
   railsctl_info "  Phase 3 validation passed: Git branch, maintenance flag, and ${INIT_SERVICE_NAME}.env verified."
 }
 
@@ -598,7 +666,7 @@ init_provision_railsctl_registration() {
   CREATED_LOG_DIR=true
 
   SERVICE_NAME="${INIT_SERVICE_NAME}"
-  railsctl_log "INIT" "service=${INIT_SERVICE_NAME} user=${INIT_SERVICE_USER} group=${INIT_SERVICE_GROUP} puma_port=${INIT_PUMA_PORT} nginx_port=${INIT_NGINX_PORT} repo=${INIT_GIT_URL} branch=${INIT_GIT_BRANCH}"
+  railsctl_log "INIT" "service=${INIT_SERVICE_NAME} type=${INIT_SERVICE_TYPE} db=${INIT_HAS_DATABASE} migrations=${INIT_HAS_MIGRATIONS} assets=${INIT_HAS_ASSETS} user=${INIT_SERVICE_USER} group=${INIT_SERVICE_GROUP} puma_port=${INIT_PUMA_PORT} nginx_port=${INIT_NGINX_PORT} repo=${INIT_GIT_URL} branch=${INIT_GIT_BRANCH}"
   railsctl_info "  Initialized service audit log: ${log_dir}/railsctl.log"
 }
 
@@ -688,10 +756,15 @@ init_validate_phase_5() {
 }
 
 init_print_handoff() {
-  railsctl_status "Provisioning complete for '${INIT_SERVICE_NAME}'."
+  local deploy_flags="--redeploy"
+  if [[ "${INIT_HAS_DATABASE}" == "true" ]]; then
+    deploy_flags="--redeploy --no-backup"
+  fi
+
+  railsctl_status "Provisioning complete for '${INIT_SERVICE_NAME}' (${INIT_SERVICE_TYPE})."
   railsctl_info "Next steps:"
-  railsctl_info "  1. Execute initial deployment (bundle, migrate, precompile, start & health check):"
-  railsctl_info "       railsctl ${INIT_SERVICE_NAME} deploy --redeploy --no-backup"
+  railsctl_info "  1. Execute initial deployment (bundle, configured build steps, start & health check):"
+  railsctl_info "       railsctl ${INIT_SERVICE_NAME} deploy ${deploy_flags}"
   railsctl_info "  2. Configure UFW firewall rules if remote access is required for port ${INIT_NGINX_PORT}."
 }
 
