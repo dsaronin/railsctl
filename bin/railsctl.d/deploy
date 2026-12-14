@@ -137,12 +137,16 @@ deploy_report_failure() {
       railsctl_err "System state: SUSPENDED (HTTP 503); ${UNIT_NAME} remains stopped."
       railsctl_err "Rollback steps:"
       railsctl_err "  1. Revert code     : sudo -u ${SERVICE_USER} git -C ${APP_DIR} reset --hard ${PREV_COMMIT}"
-      if [[ -n "${SNAPSHOT_FILE}" ]]; then
-        railsctl_err "  2. Restore DB (if migrated): sudo -u ${SERVICE_USER} cp -p ${SNAPSHOT_FILE} ${DB_PATH} && sudo -u ${SERVICE_USER} rm -f ${DB_PATH}-wal ${DB_PATH}-shm"
+      if [[ "${HAS_DATABASE}" == "true" ]]; then
+        if [[ -n "${SNAPSHOT_FILE}" ]]; then
+          railsctl_err "  2. Restore DB (if migrated): sudo -u ${SERVICE_USER} cp -p ${SNAPSHOT_FILE} ${DB_PATH} && sudo -u ${SERVICE_USER} rm -f ${DB_PATH}-wal ${DB_PATH}-shm"
+        else
+          railsctl_err "  2. Restore DB      : no snapshot taken (--no-backup was specified)"
+        fi
+        railsctl_err "  3. Resume service  : railsctl ${SERVICE_NAME} resume"
       else
-        railsctl_err "  2. Restore DB      : no snapshot taken (--no-backup was specified)"
+        railsctl_err "  2. Resume service  : railsctl ${SERVICE_NAME} resume"
       fi
-      railsctl_err "  3. Resume service  : railsctl ${SERVICE_NAME} resume"
       ;;
     RESUME)
       railsctl_log "DEPLOY" "phase=5_resume status=FAIL unit=${UNIT_NAME} prev_commit=${PREV_COMMIT:0:7}"
@@ -151,15 +155,16 @@ deploy_report_failure() {
       railsctl_err "Rollback steps (if new release is faulty):"
       railsctl_err "  1. Stop service    : railsctl ${SERVICE_NAME} stop"
       railsctl_err "  2. Revert code     : sudo -u ${SERVICE_USER} git -C ${APP_DIR} reset --hard ${PREV_COMMIT}"
-      if [[ -n "${SNAPSHOT_FILE}" ]]; then
-        railsctl_err "  3. Restore DB      : sudo -u ${SERVICE_USER} cp -p ${SNAPSHOT_FILE} ${DB_PATH} && sudo -u ${SERVICE_USER} rm -f ${DB_PATH}-wal ${DB_PATH}-shm"
+      if [[ "${HAS_DATABASE}" == "true" ]]; then
+        if [[ -n "${SNAPSHOT_FILE}" ]]; then
+          railsctl_err "  3. Restore DB      : sudo -u ${SERVICE_USER} cp -p ${SNAPSHOT_FILE} ${DB_PATH} && sudo -u ${SERVICE_USER} rm -f ${DB_PATH}-wal ${DB_PATH}-shm"
+        else
+          railsctl_err "  3. Restore DB      : no snapshot taken (--no-backup was specified)"
+        fi
+        railsctl_err "  4. Resume service  : railsctl ${SERVICE_NAME} resume"
       else
-        railsctl_err "  3. Restore DB      : no snapshot taken (--no-backup was specified)"
+        railsctl_err "  3. Resume service  : railsctl ${SERVICE_NAME} resume"
       fi
-      railsctl_err "  4. Resume service  : railsctl ${SERVICE_NAME} resume"
-      ;;
-    *)
-      railsctl_err "Deployment failed in phase '${failed_phase}'."
       ;;
   esac
 }
@@ -183,6 +188,12 @@ deploy_suspend() {
 }
 
 deploy_backup() {
+  if [[ "${HAS_DATABASE}" != "true" ]]; then
+    railsctl_status "Phase 3: Skipping database backup (HAS_DATABASE=${HAS_DATABASE})."
+    railsctl_log "DEPLOY" "phase=3_backup status=SKIPPED reason=has_database_false"
+    return 0
+  fi
+
   if [[ "${OPT_NO_BACKUP}" == "true" ]]; then
     railsctl_status "Phase 3: Skipping database backup (--no-backup specified)."
     railsctl_log "DEPLOY" "phase=3_backup status=SKIPPED reason=no_backup_flag"
@@ -257,10 +268,21 @@ deploy_bundle_install() {
 }
 
 deploy_db_migrate() {
-  railsctl_info "  Running database migrations (bin/rails db:migrate)..."
-  railsctl_log "DEPLOY" "phase=4_build step=db_migrate status=START"
+  if [[ "${HAS_MIGRATIONS}" != "true" ]]; then
+    railsctl_info "  Skipping database migrations (HAS_MIGRATIONS=${HAS_MIGRATIONS})."
+    railsctl_log "DEPLOY" "phase=4_build step=db_migrate status=SKIPPED reason=has_migrations_false"
+    return 0
+  fi
 
-  if ! deploy_run_as_service_user "bundle exec rails db:migrate"; then
+  local migrate_cmd="bundle exec rake db:migrate"
+  if [[ "${SERVICE_TYPE}" == "rails" ]]; then
+    migrate_cmd="bundle exec rails db:migrate"
+  fi
+
+  railsctl_info "  Running database migrations (${migrate_cmd})..."
+  railsctl_log "DEPLOY" "phase=4_build step=db_migrate status=START cmd='${migrate_cmd}'"
+
+  if ! deploy_run_as_service_user "${migrate_cmd}"; then
     deploy_report_failure "BUILD" "db_migrate"
     return 1
   fi
@@ -269,10 +291,21 @@ deploy_db_migrate() {
 }
 
 deploy_assets_precompile() {
-  railsctl_info "  Precompiling assets (bin/rails assets:precompile)..."
-  railsctl_log "DEPLOY" "phase=4_build step=assets_precompile status=START"
+  if [[ "${HAS_ASSETS}" != "true" ]]; then
+    railsctl_info "  Skipping asset precompilation (HAS_ASSETS=${HAS_ASSETS})."
+    railsctl_log "DEPLOY" "phase=4_build step=assets_precompile status=SKIPPED reason=has_assets_false"
+    return 0
+  fi
 
-  if ! deploy_run_as_service_user "bundle exec rails assets:precompile"; then
+  local assets_cmd="bundle exec rake assets:precompile"
+  if [[ "${SERVICE_TYPE}" == "rails" ]]; then
+    assets_cmd="bundle exec rails assets:precompile"
+  fi
+
+  railsctl_info "  Precompiling assets (${assets_cmd})..."
+  railsctl_log "DEPLOY" "phase=4_build step=assets_precompile status=START cmd='${assets_cmd}'"
+
+  if ! deploy_run_as_service_user "${assets_cmd}"; then
     deploy_report_failure "BUILD" "assets_precompile"
     return 1
   fi

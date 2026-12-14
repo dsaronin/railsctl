@@ -9,6 +9,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/_common.sh"
 railsctl_init required "$@"
 
+if [[ "${HAS_DATABASE}" != "true" ]]; then
+  railsctl_info "Skipping database backup for ${SERVICE_DISPLAY_NAME} (HAS_DATABASE=${HAS_DATABASE})."
+  railsctl_log "BACKUP" "status=SKIPPED reason=has_database_false"
+  exit 0
+fi
+
 retention="${BACKUP_RETENTION:-${DEFAULT_BACKUP_RETENTION}}"
 if [[ ! "${retention}" =~ ^[0-9]+$ || "${retention}" -lt 1 ]]; then
   railsctl_die "Invalid BACKUP_RETENTION '${retention}' for ${SERVICE_DISPLAY_NAME}; must be a positive integer."
