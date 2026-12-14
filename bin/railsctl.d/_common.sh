@@ -59,6 +59,32 @@ railsctl_list_services() {
   done
 }
 
+railsctl_validate_bool() {
+  local service="$1"
+  local var_name="$2"
+  local val="${!var_name:-}"
+
+  case "${val}" in
+    true|false) return 0 ;;
+    "") railsctl_die "Missing required boolean '${var_name}' in ${service}.conf (expected 'true' or 'false')." ;;
+    *)  railsctl_die "Invalid ${var_name}='${val}' in ${service}.conf (expected 'true' or 'false')." ;;
+  esac
+}
+
+railsctl_validate_service_config() {
+  local service="$1"
+
+  case "${SERVICE_TYPE:-}" in
+    rails|sinatra) ;;
+    "") railsctl_die "Missing required 'SERVICE_TYPE' in ${service}.conf (expected 'rails' or 'sinatra')." ;;
+    *)  railsctl_die "Invalid SERVICE_TYPE='${SERVICE_TYPE}' in ${service}.conf (expected 'rails' or 'sinatra')." ;;
+  esac
+
+  railsctl_validate_bool "${service}" "HAS_DATABASE"
+  railsctl_validate_bool "${service}" "HAS_MIGRATIONS"
+  railsctl_validate_bool "${service}" "HAS_ASSETS"
+}
+
 railsctl_load_service() {
   local service="${1:-}"
   [[ -n "${service}" ]] || railsctl_die "Service name required."
@@ -76,6 +102,7 @@ railsctl_load_service() {
 
   # shellcheck source=/dev/null
   source "${service_conf}"
+  railsctl_validate_service_config "${service}"
 }
 
 railsctl_log() {
