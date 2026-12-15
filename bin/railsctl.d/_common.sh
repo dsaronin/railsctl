@@ -46,6 +46,7 @@ railsctl_load_global() {
   [[ -f "${global_conf}" ]] || railsctl_die "Missing global config: ${global_conf}"
   # shellcheck source=/dev/null
   source "${global_conf}"
+  GIT_BASE_URL="${GIT_BASE_URL:-https://github.com/dsaronin}"
 }
 
 railsctl_list_services() {

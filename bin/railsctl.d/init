@@ -22,6 +22,7 @@ init_reset_variables() {
   INIT_HAS_DATABASE=""
   INIT_HAS_MIGRATIONS=""
   INIT_HAS_ASSETS=""
+  INIT_GIT_REPO=""
   INIT_GIT_URL=""
   INIT_GIT_BRANCH="main"
   INIT_SERVICE_USER=""
@@ -251,7 +252,14 @@ init_prompt_parameters() {
     done
   done
 
-  init_prompt_value INIT_GIT_URL          "Git Repo URL"      ""                   true
+  init_prompt_value INIT_GIT_REPO         "Git Repo Name"     "${INIT_SERVICE_NAME}" true
+  if [[ "${INIT_GIT_REPO}" == *"://"* || "${INIT_GIT_REPO}" == *"@"* ]]; then
+    INIT_GIT_URL="${INIT_GIT_REPO}"
+  else
+    local clean_repo="${INIT_GIT_REPO%.git}"
+    local base_url="${GIT_BASE_URL%/}"
+    INIT_GIT_URL="${base_url}/${clean_repo}.git"
+  fi
   init_prompt_value INIT_GIT_BRANCH       "Git Branch"        "main"               true
   init_prompt_value INIT_SERVICE_USER     "System User"       "${INIT_SERVICE_NAME}" true
   init_prompt_value INIT_SERVICE_GROUP    "System Group"      "${INIT_SERVICE_NAME}" true
