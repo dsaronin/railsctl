@@ -214,8 +214,17 @@ deploy_backup() {
     return "${backup_rc}"
   fi
 
-  SNAPSHOT_FILE="$(sudo -u "${SERVICE_USER}" find "${BACKUP_DIR}" -maxdepth 1 -type f -name "${BACKUP_PREFIX}_*.sqlite3" | sort | tail -n 1)"
-  if [[ -z "${SNAPSHOT_FILE}" ]] || ! sudo -u "${SERVICE_USER}" test -r "${SNAPSHOT_FILE}"; then
+  local find_rc=0
+  set +e
+  SNAPSHOT_FILE="$(
+    sudo -u "${SERVICE_USER}" bash -c \
+      'shopt -s nullglob; files=("$1"/"$2"_[0-9]*.sqlite3); (( ${#files[@]} )) && ls -1t -- "${files[@]}" | head -n 1' \
+      _ "${BACKUP_DIR}" "${BACKUP_PREFIX}"
+  )"
+  find_rc=$?
+  set -e
+
+  if [[ ${find_rc} -ne 0 ]] || [[ -z "${SNAPSHOT_FILE}" ]] || ! sudo -u "${SERVICE_USER}" test -r "${SNAPSHOT_FILE}"; then
     deploy_report_failure "BACKUP"
     railsctl_die "Backup command exited 0, but snapshot file could not be verified in ${BACKUP_DIR}."
   fi

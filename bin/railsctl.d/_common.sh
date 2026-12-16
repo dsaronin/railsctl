@@ -10,6 +10,9 @@ if [[ -z "${RAILSCTL_ROOT:-}" ]]; then
   export RAILSCTL_ROOT
 fi
 
+# Ensure a universally traversable working directory for privileged subcommands
+cd /
+
 ###############################################################################
 # ANSI-color-wrapped output functions
 ###############################################################################
