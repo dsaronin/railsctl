@@ -25,6 +25,7 @@ echo
 railsctl_status "<service> Deployment Commands:"
 cat <<'EOF'
   init      Provision a new Rails or Sinatra <service> [--dry-run]
+  remove    Completely remove <service>, its OS user/group, files, systemd unit, and Nginx site
   deploy    Safely deploy new version of a <service> [--dry-run] [--redeploy] [--no-backup]
   start     Start the <service> and verify
   stop      Cleanly stop the <service>

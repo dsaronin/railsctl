@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# bin/railsctl.d/remove
+# Completely remove a provisioned service, its OS user/group, files, systemd unit, and Nginx site
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "${SCRIPT_DIR}/_common.sh"
+
+remove_confirm() {
+  local service="$1"
+  local reply=""
+
+  railsctl_warn "Are you sure? This will completely remove the ${service} from the system and destroy all of its files."
+  printf 'Type %s to confirm, or "exit" or ^C to abort: ' "${service}"
+  read -r reply || exit 130
+
+  if [[ "${reply}" == "exit" ]]; then
+    railsctl_info "Removal aborted by operator."
+    exit 0
+  fi
+
+  if [[ "${reply}" != "${service}" ]]; then
+    railsctl_die "Confirmation mismatch (expected '${service}'). Removal aborted."
+  fi
+}
+
+remove_phase_1_proxy_and_systemd() {
+  local unit_name="${UNIT_NAME:-${SERVICE_NAME}.service}"
+  local unit_file="/etc/systemd/system/${unit_name}"
+  local nginx_avail="/etc/nginx/sites-available/${SERVICE_NAME}.conf"
+  local nginx_enabled="/etc/nginx/sites-enabled/${SERVICE_NAME}.conf"
+  local nginx_changed=false
+
+  railsctl_status "Phase 1: Removing Nginx reverse proxy and systemd unit for '${SERVICE_NAME}'..."
+
+  if [[ -L "${nginx_enabled}" || -e "${nginx_enabled}" ]]; then
+    sudo rm -f "${nginx_enabled}"
+    railsctl_info "  Removed Nginx enabled symlink: ${nginx_enabled}"
+    nginx_changed=true
+  fi
+
+  if [[ -f "${nginx_avail}" ]]; then
+    sudo rm -f "${nginx_avail}"
+    railsctl_info "  Removed Nginx site config: ${nginx_avail}"
+    nginx_changed=true
+  fi
+
+  if [[ "${nginx_changed}" == "true" ]]; then
+    sudo nginx -t >/dev/null 2>&1 || railsctl_die "nginx -t failed after removing ${SERVICE_NAME}.conf."
+    sudo systemctl reload nginx
+    railsctl_info "  Verified and reloaded Nginx."
+  fi
+
+  if systemctl list-unit-files "${unit_name}" >/dev/null 2>&1 || [[ -f "${unit_file}" ]]; then
+    sudo systemctl stop "${unit_name}" >/dev/null 2>&1 || true
+    sudo systemctl disable "${unit_name}" >/dev/null 2>&1 || true
+    if [[ -f "${unit_file}" ]]; then
+      sudo rm -f "${unit_file}"
+      railsctl_info "  Stopped, disabled, and removed systemd unit: ${unit_file}"
+    fi
+    sudo systemctl daemon-reload
+    sudo systemctl reset-failed >/dev/null 2>&1 || true
+  fi
+}
+
+remove_phase_2_registration() {
+  local conf_file="${RAILSCTL_CONFIG_DIR}/${SERVICE_NAME}.conf"
+  local log_dir="${RAILSCTL_SERVICES_DIR}/${SERVICE_NAME}"
+
+  railsctl_status "Phase 2: Removing railsctl registration and audit logs for '${SERVICE_NAME}'..."
+
+  if [[ -d "${log_dir}" ]]; then
+    rm -rf "${log_dir}"
+    railsctl_info "  Removed service audit directory: ${log_dir}"
+  fi
+
+  if [[ -f "${conf_file}" ]]; then
+    rm -f "${conf_file}"
+    railsctl_info "  Removed service configuration: ${conf_file}"
+  fi
+}
+
+remove_phase_3_user_and_files() {
+  local svc_user="${SERVICE_USER:-${SERVICE_NAME}}"
+  local svc_group="${SERVICE_GROUP:-${SERVICE_NAME}}"
+  local svc_home="${SERVICE_HOME:-/home/${SERVICE_NAME}}"
+  local operator_user="${SUDO_USER:-${USER}}"
+
+  railsctl_status "Phase 3: Removing service directory tree, OS user, and group..."
+
+  if [[ -n "${svc_home}" && "${svc_home}" == /home/* && -d "${svc_home}" ]]; then
+    sudo rm -rf "${svc_home}"
+    railsctl_info "  Removed service home directory: ${svc_home}"
+  fi
+
+  local member
+  for member in "www-data" "${operator_user}"; do
+    if id -nG "${member}" 2>/dev/null | grep -qw "${svc_group}"; then
+      sudo gpasswd -d "${member}" "${svc_group}" >/dev/null 2>&1 || true
+      railsctl_info "  Removed '${member}' from group '${svc_group}'."
+    fi
+  done
+
+  if id -u "${svc_user}" >/dev/null 2>&1; then
+    sudo userdel "${svc_user}" >/dev/null 2>&1 || true
+    railsctl_info "  Deleted system user '${svc_user}'."
+  fi
+
+  if getent group "${svc_group}" >/dev/null 2>&1; then
+    sudo groupdel "${svc_group}" >/dev/null 2>&1 || true
+    railsctl_info "  Deleted system group '${svc_group}'."
+  fi
+}
+
+remove_main() {
+  railsctl_init required "$@"
+
+  local display_name="${DISPLAY_NAME:-${SERVICE_NAME}}"
+  local nginx_port="${NGINX_PORT:-}"
+
+  remove_confirm "${SERVICE_NAME}"
+
+  remove_phase_1_proxy_and_systemd
+  remove_phase_2_registration
+  remove_phase_3_user_and_files
+
+  railsctl_status "Removal complete for '${SERVICE_NAME}' (${display_name})."
+  if [[ -n "${nginx_port}" ]]; then
+    railsctl_info "Note: Remember to review/remove any UFW firewall rules for port ${nginx_port} if no longer needed."
+  fi
+}
+
+remove_main "$@"
